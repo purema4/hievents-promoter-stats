@@ -36,6 +36,7 @@ export const chartCss = `
 .mini-bars span.h-0 { min-height: 1px; background: var(--border); }
 details.table-view { margin-top: 12px; font-size: 13px; }
 details.table-view summary { cursor: pointer; color: var(--muted); }
+@media (max-width: 600px) { .ranges a { display: inline-flex; align-items: center; min-height: 40px; } details.table-view summary { padding: 12px 0; } }
 ${Array.from({ length: 101 }, (_, i) => `.h-${i}{height:${i}%}.b-${i}{bottom:${i}%}.w-${i}{width:${i}%}`).join('')}
 `;
 
