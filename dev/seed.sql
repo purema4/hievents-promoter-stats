@@ -41,6 +41,11 @@ CREATE TABLE waitlist_entries (
   email varchar(255) NOT NULL, first_name varchar(255) NOT NULL, status varchar(50) NOT NULL, promo_code_id bigint,
   deleted_at timestamp
 );
+-- Each event's page theme; its accent colours Tickets by type.
+CREATE TABLE event_settings (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, event_id bigint NOT NULL REFERENCES events,
+  homepage_theme_settings jsonb, homepage_primary_color varchar(20)
+);
 CREATE TABLE attendees (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, order_id integer NOT NULL REFERENCES orders, event_id integer NOT NULL REFERENCES events,
   status varchar(20) NOT NULL, email varchar(255) NOT NULL DEFAULT 'guest@example.com', deleted_at timestamp,
@@ -103,6 +108,10 @@ INSERT INTO attendees (order_id, event_id, status, product_id, product_price_id)
   (8, 1, 'ACTIVE', 1, 2),
   (9, 4, 'ACTIVE', 5, 6), (9, 4, 'ACTIVE', 5, 6), (9, 4, 'ACTIVE', 5, 6),
   (10, 1, 'ACTIVE', 1, 2);
+
+-- Warehouse Night has a page theme, Summer Rooftop only the older primary colour, Winter Opening neither.
+INSERT INTO event_settings (event_id, homepage_theme_settings, homepage_primary_color) VALUES
+  (1, '{"accent": "#E1306C", "mode": "dark"}', '#111111'), (2, NULL, NULL), (4, NULL, '#f90');
 
 -- Event covers, served in the sandbox by the "cdn" container from dev/covers.
 INSERT INTO images (entity_id, entity_type, type, path) VALUES

@@ -373,3 +373,101 @@ export async function upcomingEventsForCodes(codes: string[]): Promise<PageEvent
     ORDER BY e.id, pc.code
   `.then((rows) => rows.sort((a, b) => (a.start?.getTime() ?? Infinity) - (b.start?.getTime() ?? Infinity)));
 }
+
+let accentColumns: { value: string[]; at: number } | null = null;
+
+/**
+ * Which of an event's page colours the read-only role may read: `homepage_theme_settings` (its `accent`, in
+ * Hi.Events since its page themes) and the older `homepage_primary_color`. Granted in sql/readonly-role.sql.
+ */
+async function readableAccentColumns(): Promise<string[]> {
+  if (accentColumns && Date.now() - accentColumns.at < 10 * 60 * 1000) return accentColumns.value;
+  const rows = await sql<{ column_name: string }[]>`
+    SELECT column_name::text FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'event_settings'
+      AND column_name IN ('homepage_theme_settings', 'homepage_primary_color')
+      AND has_column_privilege('public.event_settings', column_name, 'SELECT')
+      AND has_column_privilege('public.event_settings', 'event_id', 'SELECT')
+  `.catch(() => []);
+  accentColumns = { value: rows.map((r) => r.column_name), at: Date.now() };
+  return accentColumns.value;
+}
+
+/** An event's accent colour as set on its page in Hi.Events, when the role may read it; null otherwise. */
+const accentOf = (columns: string[]) => {
+  const theme = columns.includes('homepage_theme_settings');
+  const primary = columns.includes('homepage_primary_color');
+  if (!theme && !primary) return sql`NULL::text`;
+  const value =
+    theme && primary
+      ? sql`coalesce(nullif(es.homepage_theme_settings->>'accent', ''), nullif(es.homepage_primary_color, ''))`
+      : theme
+        ? sql`nullif(es.homepage_theme_settings->>'accent', '')`
+        : sql`nullif(es.homepage_primary_color, '')`;
+  return sql`(SELECT ${value} FROM event_settings es WHERE es.event_id = e.id LIMIT 1)`;
+};
+
+/** An event at least one of these codes was made for, with the codes (lower-cased) it has. */
+export type CodeEvent = {
+  event_id: number;
+  title: string;
+  start: Date | null;
+  end: Date | null;
+  timezone: string | null;
+  has_cover: boolean;
+  draft: boolean;
+  /** As typed in Hi.Events (#rrggbb, #rgb…); check it before use. */
+  accent: string | null;
+  codes: string[];
+};
+
+/** Every event with one of these codes, deleted codes included (their sales still count). */
+export async function eventsForCodes(codes: string[]): Promise<CodeEvent[]> {
+  if (codes.length === 0) return [];
+  const [canStatus, columns] = await Promise.all([canReadStatus(), readableAccentColumns()]);
+  return sql<CodeEvent[]>`
+    SELECT
+      e.id::int AS event_id,
+      e.title,
+      coalesce(occ.first_start, e.start_date) AT TIME ZONE 'UTC' AS "start",
+      coalesce(occ.last_end, occ.first_start, e.start_date) AT TIME ZONE 'UTC' AS "end",
+      e.timezone,
+      ${config.imageBaseUrl ? sql`${coverPath()} IS NOT NULL` : sql`false`} AS has_cover,
+      ${canStatus ? sql`e.status = 'DRAFT'` : sql`false`} AS draft,
+      ${accentOf(columns)} AS accent,
+      pc.codes
+    FROM (
+      SELECT event_id, array_agg(DISTINCT lower(code)) AS codes
+      FROM promo_codes WHERE lower(code) = ANY(${codes})
+      GROUP BY event_id
+    ) pc
+    JOIN events e ON e.id = pc.event_id AND e.deleted_at IS NULL
+    ${eventDates()}
+    WHERE true ${accountFilter()}
+  `;
+}
+
+/** Tickets sold on one event with these codes, by code (lower-cased) and ticket type ('' when unknown). */
+export type CodeTypeSales = { code: string; type: string; tickets: number; pending: number };
+
+export async function ticketTypesByCode(eventId: number, codes: string[]): Promise<CodeTypeSales[]> {
+  if (codes.length === 0) return [];
+  // Same definition as ticketTypesForCodes; without the grant, every ticket is of an unknown type.
+  const types = await canReadTicketTypes();
+  return sql<CodeTypeSales[]>`
+    SELECT
+      lower(pc.code) AS code,
+      ${types ? sql`coalesce(p.title || coalesce(' – ' || nullif(pp.label, ''), ''), '')` : sql`''`} AS type,
+      count(*) FILTER (WHERE o.status = 'COMPLETED')::int AS tickets,
+      count(*) FILTER (WHERE o.status = 'AWAITING_OFFLINE_PAYMENT')::int AS pending
+    FROM promo_codes pc
+    JOIN events e ON e.id = pc.event_id AND e.deleted_at IS NULL
+    JOIN orders o ON o.promo_code_id = pc.id AND o.deleted_at IS NULL
+      AND o.status IN ('COMPLETED', 'AWAITING_OFFLINE_PAYMENT')
+    JOIN attendees a ON a.order_id = o.id AND a.event_id = pc.event_id
+      AND a.deleted_at IS NULL AND a.status <> 'CANCELLED'
+    ${types ? sql`LEFT JOIN products p ON p.id = a.product_id LEFT JOIN product_prices pp ON pp.id = a.product_price_id` : sql``}
+    WHERE pc.event_id = ${eventId} AND lower(pc.code) = ANY(${codes}) ${accountFilter()}
+    GROUP BY 1, 2
+  `;
+}

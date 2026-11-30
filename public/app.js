@@ -8,6 +8,15 @@ const t = (en, frText) => (fr ? frText : en);
 const signIn = document.querySelector('form[data-auto-submit]');
 if (signIn) signIn.submit();
 
+// Drop-downs that show another page as soon as one is picked (Tickets by type); their button is for no-script browsers.
+document.querySelectorAll('select[data-submit-on-change]').forEach((select) => {
+  select.addEventListener('change', () => {
+    select.form.classList.add('loading');
+    select.form.requestSubmit();
+  });
+});
+document.querySelectorAll('[data-hide-with-js]').forEach((node) => (node.hidden = true));
+
 // "Check your email" page: ask the server whether the link was opened (here, in the browser, or on
 // another device), and continue as soon as it was. Checks again right away when the app comes back
 // to the foreground, since phones pause background pages.

@@ -45,6 +45,14 @@ An admin can make any promoter a **team lead** and put other promoters on their 
 - **Team commission:** each team lead earns their own commission on their own sales, plus a team commission: a % (set per team lead by admins on **Teams** or their page; none until set) of the full-price sales of the promoters on their team, never of their own. It counts a promoter's sales from the day they join the team through the day they leave; a promoter who moves joins the new team the next day, so no sale counts twice and nothing already earned is taken back, even when a promoter leaves, is deleted or the team lead steps down. Changing the rate applies to all the team's sales so far, like promoters' own rates. Sales outside Hi.Events entered by an admin count too (their sales total), by the day they were entered; entries made before sales totals were kept are worked out once from their commission and the promoter's rate. Money added by hand (bonuses, corrections) does not count. It is part of the team lead's balance and requested like any payout.
 - Team pages and totals include the team lead's own sales (tagged **Team lead**). Admins see every team on **Dashboard** (**Teams**: promoters, tickets, sales, commission and team commission for the period) and open each one with **Team sales →** on **Teams**. The dashboard's commission and owed totals include team commissions.
 
+## Tickets by type
+
+**Tickets by type** (admins: **Events → Tickets by type**, `/admin/tickets`; team leads: **Team tickets by type**, `/team/tickets`) shows, for one event, what each promoter sold of each ticket type: a row per promoter, a column per Hi.Events ticket and price tier (like "GA – Early bird"), with totals for each row and column. Tickets awaiting payment show as **+n** next to the count. Admins see every promoter; team leads see their own team, themselves included. Promoters with a code on the event who have sold nothing yet are listed under the table.
+
+The drop-down lists every event with one of these promoters' codes: upcoming events first, the next one on top and picked by default, then past events, the latest first. Cells are shaded in the event's own accent colour from Hi.Events (its page theme, or the older primary colour), the app's accent otherwise. Two small queries per page, kept for 30 seconds, so moving between events stays quick.
+
+The colour needs `GRANT SELECT (event_id, homepage_theme_settings, homepage_primary_color) ON event_settings TO promoter_stats;` (in `sql/readonly-role.sql`); run it once on a database set up before this. Without it, the page uses the app's accent.
+
 ## Levels and rewards
 
 Admins set them on **Levels & rewards**; changes apply to everyone at once, counted from all their sales so far (rewards already requested stay requested). **Back to the default levels and rewards** undoes the changes.

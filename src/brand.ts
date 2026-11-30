@@ -149,6 +149,13 @@ export function darkAccent(accent: string): string {
   return color;
 }
 
+/** The accent as text on white: darkened step by step until it reads (a yellow or orange accent). */
+export function lightInk(accent: string): string {
+  let color = accent;
+  for (let step = 0; step < 12 && contrast(color, surfaces.light) < 4.5; step++) color = mix(color, '#000000', 0.12);
+  return color;
+}
+
 /** White or near-black, whichever reads better on the accent (button labels). */
 export function textOn(color: string): string {
   return contrast(color, '#ffffff') >= contrast(color, '#0b0b0a') ? '#ffffff' : '#0b0b0a';

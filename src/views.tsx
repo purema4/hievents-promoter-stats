@@ -248,6 +248,64 @@ table.leaderboard td.rank { width: 40px; }
 table.leaderboard a.who { color: inherit; text-decoration: none; gap: 10px; }
 .lead-tag { margin-left: 6px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--accent); }
 table.activity td { vertical-align: middle; white-space: nowrap; }
+/* Tickets by type: the event's accent from Hi.Events (/event-color/<hex>.css), the app's otherwise. */
+.event-theme { --event: var(--accent); --event-text: var(--accent-text); --event-ink: var(--accent); }
+.event-pick { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin: 16px 0; }
+.event-pick.loading + .type-board { opacity: 0.55; transition: opacity 0.15s; }
+.event-pick label { flex: 1 1 280px; max-width: 520px; }
+.card.type-board { border-top: 4px solid var(--event); padding: 0; overflow: hidden; }
+.type-board-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--event) 16%, var(--surface)), var(--surface) 70%); }
+.type-board-title { flex: 1 1 200px; min-width: 0; }
+.type-board-title h2 { margin: 0; font-size: 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.type-board-stats { display: flex; gap: 18px; }
+.type-board-stats div { display: grid; text-align: right; }
+.type-board-stats strong { font-size: 22px; font-weight: 700; color: var(--event-ink); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.type-board-stats span { font-size: 12px; color: var(--muted); }
+.type-board > .muted { padding: 12px 16px 16px; margin: 0; }
+table.type-table { font-size: 14px; }
+table.type-table th, table.type-table td { vertical-align: middle; padding: 9px 12px; white-space: nowrap; }
+table.type-table thead th { color: var(--text); font-weight: 650; border-bottom: 2px solid var(--event); }
+table.type-table tbody th { font-weight: 500; color: var(--text); }
+table.type-table a.who { color: inherit; text-decoration: none; gap: 10px; }
+table.type-table a.who:hover span { text-decoration: underline; }
+/* The promoter stays in view when the table scrolls sideways (many ticket types, phones). */
+table.type-table .who-col { position: sticky; left: 0; z-index: 1; background: var(--surface); text-align: left; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+table.type-table tbody tr:hover > * { background-image: linear-gradient(color-mix(in srgb, var(--event) 6%, transparent), color-mix(in srgb, var(--event) 6%, transparent)); }
+.type-cell { font-variant-numeric: tabular-nums; min-width: 64px; }
+.type-cell.empty { color: var(--border); }
+.type-cell.heat-1 { background: color-mix(in srgb, var(--event) 8%, var(--surface)); }
+.type-cell.heat-2 { background: color-mix(in srgb, var(--event) 16%, var(--surface)); }
+.type-cell.heat-3 { background: color-mix(in srgb, var(--event) 26%, var(--surface)); font-weight: 600; }
+.type-cell.heat-4 { background: color-mix(in srgb, var(--event) 38%, var(--surface)); font-weight: 650; }
+.type-cell.heat-5 { background: var(--event); color: var(--event-text); font-weight: 700; }
+/* Phones: as little room as possible. Promoters as their photo or initials, smaller type, tighter cells. */
+@media (max-width: 600px) {
+  .event-pick { margin: 10px 0; gap: 6px; }
+  .event-pick label { flex-basis: 100%; }
+  .type-board-head { gap: 10px; padding: 10px 12px; }
+  .type-board-head .cover-thumb { width: 48px; height: 30px; border-radius: 6px; }
+  .type-board-title { flex: 1 1 0; }
+  .type-board-title h2 { font-size: 15px; gap: 6px; }
+  .type-board-title .muted { font-size: 12px; }
+  .type-board-stats { gap: 12px; flex-basis: 100%; justify-content: flex-start; }
+  .type-board-stats div { display: flex; align-items: baseline; gap: 4px; text-align: left; }
+  .type-board-stats strong { font-size: 16px; }
+  .type-board-stats span { font-size: 11px; }
+  table.type-table { font-size: 13px; }
+  table.type-table th, table.type-table td { padding: 6px 7px; }
+  table.type-table thead th { font-size: 11px; white-space: normal; min-width: 44px; max-width: 90px; line-height: 1.2; vertical-align: bottom; }
+  table.type-table .who-col { max-width: none; width: 1%; }
+  table.type-table .who-name, table.type-table th.who-col .who-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  table.type-table a.who { gap: 0; }
+  .type-cell { min-width: 36px; }
+  .type-pending { font-size: 10px; margin-left: 2px; }
+  .type-board > .muted { padding: 8px 12px 12px; font-size: 12px; }
+}
+.type-pending { margin-left: 4px; font-size: 11px; font-weight: 600; color: var(--warn); }
+.type-cell.heat-5 .type-pending { color: inherit; opacity: 0.85; }
+table.type-table .total-col { font-weight: 700; border-left: 1px solid var(--border); }
+table.type-table tfoot th, table.type-table tfoot td { font-weight: 700; border-top: 2px solid var(--border); border-bottom: 0; background: color-mix(in srgb, var(--event) 7%, var(--surface)); }
+table.type-table tfoot .who-col { background: color-mix(in srgb, var(--event) 7%, var(--surface)); }
 table.activity td .muted, table.activity td.muted { font-size: inherit; }
 .level-badge.tiny { font-size: 11px; padding: 0 7px; border-width: 1px; margin-left: 8px; vertical-align: 1px; }
 .device-list { display: grid; gap: 8px; }
@@ -862,6 +920,7 @@ export function Layout(props: {
   hideInstallBanner?: boolean;
   hideNotice?: boolean; // the welcome steps: the team's notice (payout dates…) can wait until the dashboard
   promoterView?: boolean; // an admin seeing a promoter's page gets its banner too
+  stylesheets?: string[]; // page-specific colours (inline styles are blocked by the CSP)
 }) {
   const brand = getBrand();
   const notice = props.user && !props.hideNotice && (!props.user.is_admin || props.promoterView) ? generalBanner() : '';
@@ -876,6 +935,7 @@ export function Layout(props: {
         <title>{props.title === brand.name ? brand.name : `${props.title} · ${brand.name}`}</title>
         <link rel="stylesheet" href={`/app.css?v=${cssVersion}`} />
         <link rel="stylesheet" href={`/brand.css?v=${brandVersion()}`} />
+        {props.stylesheets?.map((href) => <link rel="stylesheet" href={href} />)}
         <link rel="manifest" href="/manifest.webmanifest" />
         <link rel="icon" href={iconUrl('icon.svg')} type="image/svg+xml" />
         <link rel="apple-touch-icon" href={iconUrl('icon-180.png')} />
@@ -1200,6 +1260,7 @@ function Sidebar(props: { user: User }) {
             <a href="/admin/notifications">Send a notification</a>
           </NavGroup>
           <NavGroup id="events" title="Events">
+            <a href="/admin/tickets">Tickets by type</a>
             <a href="/admin/codes">Promo codes</a>
             <a href="/admin/media">Media drives</a>
             <a href="/admin/banners">Banners</a>
@@ -3980,6 +4041,9 @@ export function TeamPage(props: {
   sort: Sort;
   basePath: string;
   memberHref: ((u: User) => string) | null; // null for a promoter looking at their own team
+  /** The team lead's own view: tickets by type for one event, under the team (src/ticket-table-views.tsx). */
+  tickets?: Child;
+  stylesheets?: string[];
 }) {
   const { board, range, sort } = props;
   const cur = board.currency;
@@ -4004,7 +4068,7 @@ export function TeamPage(props: {
   }[mode];
   const myTeam = t('My team', 'Mon équipe');
   return (
-    <Layout title={mine ? myTeam : `${props.lead.name}'s team`} user={props.user}>
+    <Layout title={mine ? myTeam : `${props.lead.name}'s team`} user={props.user} stylesheets={props.stylesheets}>
       {!mine && (
         <p class="muted">
           <a href="/admin/teams">Teams</a> / {props.lead.name}
@@ -4114,6 +4178,15 @@ export function TeamPage(props: {
             </>
           ))}
         </p>
+      )}
+      {props.tickets && (
+        <>
+          <h2>{t('Tickets by type', 'Billets par type')}</h2>
+          <p class="muted">
+            {t('Tickets each promoter sold, by type, you included. +n: awaiting payment.', 'Billets vendus par chaque promoteur, par type, toi inclus. +n : en attente de paiement.')}
+          </p>
+          {props.tickets}
+        </>
       )}
       {mode !== 'member' && href && (
         <PromoterMapCard title={mine ? t('Where your team is', 'Où est ton équipe') : 'Where the team is'} users={[props.lead, ...props.members]} promoterHref={href} />

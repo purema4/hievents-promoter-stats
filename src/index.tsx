@@ -222,8 +222,13 @@ import {
   LoginPage,
   PromoterPage,
 } from './views';
+import { eventColorCss, ticketTypesView } from './ticket-table';
+import { TicketTypesBoard, TicketTypesPage } from './ticket-table-views';
 
 const MIN_PASSWORD = 10;
+
+/** ?event=123 on Tickets by type; null picks the next event. */
+const eventParam = (value: string | undefined) => (value && /^\d{1,10}$/.test(value) ? Number(value) : null);
 const LINK_RESPONSE_MS = 300;
 
 // Flash messages travel as short keys in the query string so links cannot inject arbitrary text.
@@ -510,6 +515,14 @@ app.get('/brand.css', (c) => {
   c.header('Content-Type', 'text/css; charset=utf-8');
   c.header('Cache-Control', 'public, max-age=31536000, immutable');
   return c.body(brandCss());
+});
+// An event's accent colour on Tickets by type, as a stylesheet since the CSP blocks inline styles.
+app.get('/event-color/:file', (c) => {
+  const hex = /^([0-9a-f]{6})\.css$/.exec(c.req.param('file'))?.[1];
+  if (!hex) return c.notFound();
+  c.header('Content-Type', 'text/css; charset=utf-8');
+  c.header('Cache-Control', 'public, max-age=31536000, immutable');
+  return c.body(eventColorCss(`#${hex}`));
 });
 // Sends a stored file (src/storage.ts), or sends the browser to its CDN copy; the cache time applies to either.
 function sendStored(c: Context, file: Delivery | null, cache: string) {
@@ -2542,7 +2555,13 @@ async function renderTeam(c: Context<Env>, lead: User, basePath: string, memberH
   // Promoters looking at their own team see no commission, so cannot sort by it either.
   const sort: Sort = sortParam === 'sales' || (sortParam === 'commission' && memberHref) ? sortParam : 'tickets';
   const members = teamMembers(lead.id);
-  const [board, team] = await Promise.all([leaderboard(range, sort, [lead, ...members]), teamTotals(lead, range)]);
+  // The team lead's own view also has tickets by type, one event at a time, under the team.
+  const self = memberHref !== null && lead.id === c.get('user').id;
+  const [board, team, tickets] = await Promise.all([
+    leaderboard(range, sort, [lead, ...members]),
+    teamTotals(lead, range),
+    self ? ticketTypesView([lead, ...members], eventParam(c.req.query('event'))) : null,
+  ]);
   return c.html(
     <TeamPage
       user={c.get('user')}
@@ -2554,6 +2573,18 @@ async function renderTeam(c: Context<Env>, lead: User, basePath: string, memberH
       sort={sort}
       basePath={basePath}
       memberHref={memberHref}
+      stylesheets={tickets?.accent ? [`/event-color/${tickets.accent.slice(1)}.css`] : undefined}
+      tickets={
+        tickets && (
+          <TicketTypesBoard
+            view={tickets}
+            action={basePath}
+            keep={{ range, sort }}
+            href={(u) => (u.id === lead.id ? '/' : `/team/${u.id}`)}
+            scope="team"
+          />
+        )
+      }
     />,
   );
 }
@@ -2569,6 +2600,12 @@ app.get('/team', async (c) => {
   return renderTeam(c, lead, '/team', null);
 });
 
+// Tickets by type now sits at the bottom of My team. Before /team/:id.
+app.get('/team/tickets', (c) => {
+  const event = eventParam(c.req.query('event'));
+  return c.redirect(`/team${event === null ? '' : `?event=${event}`}#tickets`);
+});
+
 app.get('/team/:id', (c) => {
   const member = teamMember(c.get('user'), Number(c.req.param('id')));
   if (!member) return c.notFound();
@@ -2579,6 +2616,15 @@ app.get('/team/:id/events/:eventId', (c) => {
   const member = teamMember(c.get('user'), Number(c.req.param('id')));
   if (!member) return c.notFound();
   return renderEvent(c, member, `/team/${member.id}`);
+});
+
+// Tickets by type for every promoter, event by event.
+app.get('/admin/tickets', async (c) => {
+  const view = await ticketTypesView(
+    listUsers().filter((u) => !u.is_admin),
+    eventParam(c.req.query('event')),
+  );
+  return c.html(<TicketTypesPage user={c.get('user')} view={view} basePath="/admin/tickets" href={(u) => `/admin/promoters/${u.id}`} scope="admin" />);
 });
 
 app.get('/admin/teams', (c) =>
