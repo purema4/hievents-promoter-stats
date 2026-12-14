@@ -12,7 +12,7 @@ import { waitlistsFor } from './waitlist';
 import { leaderboard, type Sort } from './leaderboard';
 import { pageLink, setAlias, suggestAlias } from './links';
 import { codeOwners, codesFor, createUser, findUser, findUserByEmail, listUsers, normalizeCodes, setCodes, type User } from './local-db';
-import { describeRate, describeRule, formatMoney, splitCommission, toCents, totalsByCurrency, type EventRule } from './money';
+import { describeRate, describeRule, formatMoney, formatPercent, splitCommission, toCents, totalsByCurrency, type EventRule } from './money';
 import { earningsFor } from './earnings';
 import { findPayout, listPayouts, payoutsFor, requestPayout, type PayoutRequest, type RequestResult } from './payouts';
 import { filterCodes } from './promo-code-list';
@@ -20,7 +20,7 @@ import { summarizeEvents } from './promoter-views';
 import { findRewardRequest, isRollover, levelFor, listRewardRequests, requestReward, rewardRequestsFor, type RewardRequest, type RewardResult } from './rewards';
 import { sentTickets } from './reward-tickets';
 import { pageShortLink, prepareShortLinks, shareLink } from './short-links';
-import { isTeamLead, teamLeadOf, teamMember, teamMembers } from './teams';
+import { isTeamLead, setTeamCommission, teamCommissionPercentFor, teamLeadOf, teamMember, teamMembers } from './teams';
 
 /*
  * Everything the API and the MCP server can do, described once: the REST routes (api.ts) and the MCP
@@ -45,6 +45,7 @@ export class ApiError extends Error {
 type Field =
   | { type: 'string'; description: string; enum?: readonly string[]; maxLength?: number; default?: string }
   | { type: 'integer'; description: string; minimum?: number; maximum?: number }
+  | { type: 'number'; description: string; minimum?: number; maximum?: number }
   | { type: 'boolean'; description: string; default?: boolean }
   | { type: 'array'; description: string; items: { type: 'string'; maxLength: number }; maxItems: number };
 
@@ -68,9 +69,10 @@ export function parseInput(input: Input, raw: Record<string, unknown>, fromQuery
       continue;
     }
     const wrong = (what: string) => new ApiError(400, 'invalid_input', `"${name}" must be ${what}.`);
-    if (field.type === 'integer') {
-      if (fromQuery && typeof value === 'string' && /^-?[0-9]{1,15}$/.test(value)) value = Number(value);
-      if (typeof value !== 'number' || !Number.isInteger(value)) throw wrong('a whole number');
+    if (field.type === 'integer' || field.type === 'number') {
+      const whole = field.type === 'integer';
+      if (fromQuery && typeof value === 'string' && (whole ? /^-?[0-9]{1,15}$/ : /^-?[0-9]{1,15}(\.[0-9]{1,6})?$/).test(value)) value = Number(value);
+      if (typeof value !== 'number' || !Number.isFinite(value) || (whole && !Number.isInteger(value))) throw wrong(whole ? 'a whole number' : 'a number');
       if ((field.minimum !== undefined && value < field.minimum) || (field.maximum !== undefined && value > field.maximum)) {
         throw wrong(`from ${field.minimum ?? '…'} to ${field.maximum ?? '…'}`);
       }
@@ -205,6 +207,8 @@ export const ops: Op[] = [
         page_link: user.page_hidden_at ? null : (pageShortLink(user) ?? pageLink(user)),
         commission: describeRate(rateFor(user)),
         team_lead: lead ? { id: lead.id, name: lead.name } : null,
+        // Team leads: their share of their promoters' sales, on top of their own commission.
+        ...(isTeamLead(user) ? { team_commission: formatPercent(teamCommissionPercentFor(user)) } : {}),
         access: token.can_write ? 'read and change' : 'read only',
         timezone: config.timezone,
       };
@@ -458,6 +462,8 @@ export const ops: Op[] = [
           name: u.name,
           ...(user.is_admin ? { email: u.email, team_lead_id: u.team_lead_id ?? null, commission: describeCommission(usualCommission(u.id)) } : {}),
           role: roleOf(u),
+          // Team leads: the % they earn on top, on their promoters' sales. Only admins and the team lead see it.
+          ...(isTeamLead(u) && (user.is_admin || u.id === user.id) ? { team_commission_percent: teamCommissionPercentFor(u) } : {}),
           alias: u.alias ?? null,
           codes: u.codes,
           last_seen_at: u.last_seen_at ? new Date(u.last_seen_at * 1000).toISOString() : null,
@@ -781,6 +787,33 @@ export const ops: Op[] = [
       audit(c, 'admin.event_commission_changed', { by: user.id, userId: input.promoter_id, eventId: input.event_id, rule, via: 'api' });
       const rate = rateFor(findUser(input.promoter_id)!);
       return { promoter_id: input.promoter_id, event_id: input.event_id, commission: describeRule(rate.events.get(input.event_id) ?? rate.usual, event.currency) };
+    },
+  },
+  {
+    name: 'set_team_commission',
+    title: "Set a team lead's team commission",
+    description:
+      "Admins: sets a team lead's team commission, the percentage of their promoters' full-price sales they earn on top of their own commission (never of their own sales). 0 for none. Like the form on Teams, it applies to all the team's sales so far.",
+    method: 'POST',
+    path: '/promoters/:promoter_id/team-commission',
+    who: 'admin',
+    write: true,
+    destructive: true,
+    input: {
+      properties: {
+        promoter_id: { type: 'integer', minimum: 1, description: 'The team lead, from list_promoters (role team_lead).' },
+        percent: { type: 'number', minimum: 0, maximum: 100, description: 'The percentage, up to 2 decimals (5 or 2.5). 0 for none.' },
+      },
+      required: ['promoter_id', 'percent'],
+    },
+    run: ({ user, c }, input: { promoter_id: number; percent: number }) => {
+      const lead = findUser(input.promoter_id);
+      if (!lead) throw new ApiError(404, 'not_found', 'No promoter with that id.');
+      if (!isTeamLead(lead)) throw new ApiError(400, 'invalid_input', 'That promoter is not a team lead: make them one on Teams in the app first.');
+      const percent = Math.round(input.percent * 100) / 100;
+      setTeamCommission(lead.id, percent);
+      audit(c, 'admin.team_commission_changed', { by: user.id, userId: lead.id, percent, via: 'api' });
+      return { promoter_id: lead.id, name: lead.name, team_commission_percent: percent, team_commission: formatPercent(percent) };
     },
   },
 ];

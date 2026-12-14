@@ -270,7 +270,7 @@ Connections show under **Connected apps**, where they can be disconnected.
 **What can be done.** The API and the MCP tools are made from one list, in `src/api-ops.ts`:
 - **Everyone:** who am I, stats (totals, events, balances, level, rewards), sales by day, links to share, payout and reward requests. Team leads also get their team's leaderboard; promoters on a team get the team's totals and their own row, not their teammates'.
 - **With changes allowed:** request a payout or a reward.
-- **Admins:** promoters, promo codes and current events. With changes allowed, they can also mark payouts paid or declined, give or decline rewards, add a promoter (never an admin), change a promoter's codes and set commission for an event.
+- **Admins:** promoters, promo codes and current events. With changes allowed, they can also mark payouts paid or declined, give or decline rewards, add a promoter (never an admin), change a promoter's codes, set commission for an event and set a team lead's team commission (the % on top, of their promoters' sales). `list_promoters` shows each team lead's team commission, and a team lead sees their own in `get_me`.
 
 Changes send the same emails and notifications as the buttons in the app, and are audited with `"via":"api"`. An admin can remove all of a promoter's keys and connections from the promoter's page.
 

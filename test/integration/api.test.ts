@@ -141,6 +141,28 @@ describeIntegration('API, MCP and connected apps', () => {
       expect(listed.find((p) => p.id === id)?.email).toBe(email);
     });
 
+    test('an admin sets a team lead\'s team commission, on top of their own', async () => {
+      const adminKey = await makeKey(admin, true);
+      const lead = await newPromoter(server, admin);
+      const path = `/api/v1/promoters/${lead.id}/team-commission`;
+      // Not a team lead yet.
+      expect((await json(await call(adminKey, path, { method: 'POST', body: { percent: 5 } }))).error.message).toContain('not a team lead');
+      await admin.post('/admin/teams/lead', { user_id: String(lead.id), lead: '1' });
+
+      const set = await json(await call(adminKey, path, { method: 'POST', body: { percent: 2.5 } }));
+      expect(set).toMatchObject({ promoter_id: lead.id, team_commission_percent: 2.5, team_commission: '2.5%' });
+      expect((await call(adminKey, path, { method: 'POST', body: { percent: 101 } })).status).toBe(400);
+      expect((await call(adminKey, path, { method: 'POST', body: { percent: 'lots' } })).status).toBe(400);
+      const listed = (await json(await call(adminKey, '/api/v1/promoters'))).promoters as { id: number; team_commission_percent?: number }[];
+      expect(listed.find((p) => p.id === lead.id)?.team_commission_percent).toBe(2.5);
+      expect(text(await admin.page('/admin/teams'))).toContain('2.5%');
+
+      // The team lead sees their own rate, and cannot change it.
+      const leadKey = await makeKey(lead.client, true);
+      expect((await json(await call(leadKey, '/api/v1/me'))).team_commission).toBe('2.5%');
+      expect((await call(leadKey, path, { method: 'POST', body: { percent: 50 } })).status).toBe(403);
+    });
+
     test('an admin can remove all of a promoter\'s keys', async () => {
       const p = await newPromoter(server, admin);
       const key = await makeKey(p.client);
@@ -189,7 +211,7 @@ describeIntegration('API, MCP and connected apps', () => {
     test('an admin key that can make changes gets every tool', async () => {
       const key = await makeKey(admin, true);
       const names = ((await json(await rpc(key, 'tools/list'))).result.tools as { name: string }[]).map((t) => t.name);
-      expect(names).toEqual(expect.arrayContaining(['list_promo_codes', 'settle_payout', 'create_promoter', 'set_event_commission']));
+      expect(names).toEqual(expect.arrayContaining(['list_promo_codes', 'settle_payout', 'create_promoter', 'set_event_commission', 'set_team_commission']));
     });
 
     test('without a key it points to the sign-in details', async () => {
