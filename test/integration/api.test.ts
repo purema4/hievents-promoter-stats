@@ -155,7 +155,8 @@ describeIntegration('API, MCP and connected apps', () => {
       expect((await call(adminKey, path, { method: 'POST', body: { percent: 'lots' } })).status).toBe(400);
       const listed = (await json(await call(adminKey, '/api/v1/promoters'))).promoters as { id: number; team_commission_percent?: number }[];
       expect(listed.find((p) => p.id === lead.id)?.team_commission_percent).toBe(2.5);
-      expect(text(await admin.page('/admin/teams'))).toContain('2.5%');
+      // On Teams, the same rate is in the team lead's form.
+      expect(await admin.page('/admin/teams')).toMatch(/name="team_commission_percent"[^>]*value="2.5"|value="2.5"[^>]*name="team_commission_percent"/);
 
       // The team lead sees their own rate, and cannot change it.
       const leadKey = await makeKey(lead.client, true);
