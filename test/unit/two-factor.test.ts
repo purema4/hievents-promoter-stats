@@ -182,7 +182,7 @@ describe('secrets at rest (TWO_FACTOR_KEY is set in test/setup.ts)', () => {
     expect(seal(1, 'JBSWY3DPEHPK3PXP')).not.toBe(a);
     expect(unseal(1, a)).toBe('JBSWY3DPEHPK3PXP');
     expect(() => unseal(2, a)).toThrow();
-    const tampered = a.slice(0, -2) + (a.endsWith('A') ? 'B' : 'A') + a.slice(-1);
+    const tampered = a.slice(0, -2) + (a.at(-2) === 'A' ? 'B' : 'A') + a.slice(-1);
     expect(() => unseal(1, tampered)).toThrow();
   });
 
