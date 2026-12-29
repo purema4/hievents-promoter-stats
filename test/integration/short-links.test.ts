@@ -1,3 +1,5 @@
+import { Database } from 'bun:sqlite';
+import { join } from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { Client, describeIntegration, location, newPromoter, signInAdmin, startServer, text, type Server } from './harness';
 
@@ -297,6 +299,87 @@ describeIntegration('short links through Kutt', () => {
       DOMAINS[0]!.banned = false;
       await admin.post('/admin/links/short-domain', { domain: '' });
     }
+  });
+});
+
+describeIntegration('short links after a lineup change', () => {
+  let kutt: Kutt;
+  let server: Server;
+  let admin: Client;
+
+  beforeAll(async () => {
+    kutt = fakeKutt();
+    server = await startWithKutt(kutt);
+    admin = await signInAdmin(server);
+  }, 60_000);
+  afterAll(async () => {
+    await server?.stop();
+    await kutt?.stop();
+  });
+
+  /** A promoter whose link for event 1 was made when its title had other words, with 94 clicks. */
+  async function withOldLink(words = '') {
+    const promoter = await newPromoter(server, admin, { codes: 'DJMAX' });
+    const alias = (await promoter.client.page('/account')).match(/name="alias" value="([^"]+)"/)![1]!;
+    await promoter.client.page('/events/1');
+    const link = [...kutt.links.values()].find((l) => l.address === `warehouse-night-${alias}`)!;
+    link.address = `old-lineup-${alias}`;
+    link.visit_count = 94;
+    const db = new Database(join(server.dataDir, 'promoters.sqlite'));
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.query('UPDATE short_links SET short_url = ?, words = ?, clicks = 94 WHERE kutt_id = ?').run(`https://short.test/${link.address}`, words, link.id);
+    db.close();
+    return { promoter, alias, link };
+  }
+
+  for (const words of ['', 'old-lineup']) {
+    test(`a link with the new words; the old one keeps working and its clicks count (${words ? 'words saved' : 'made before words were saved'})`, async () => {
+      const { promoter, alias, link } = await withOldLink(words);
+      const html = await promoter.client.page('/events/1');
+      expect(sharedLink(html)).toBe(`https://short.test/warehouse-night-${alias}`);
+      expect(text(html)).toContain('94 clicks');
+      expect(kutt.links.get(link.id)!.address).toBe(`old-lineup-${alias}`);
+      const made = [...kutt.links.values()].find((l) => l.address === `warehouse-night-${alias}`)!;
+      expect(made.target).toBe(link.target);
+      // Clicks on both links add up, and nothing more is made.
+      made.visit_count = 3;
+      link.visit_count = 95;
+      const count = kutt.created().length;
+      await promoter.client.page('/events/1');
+      expect(text(await promoter.client.page('/events/1'))).toContain('98 clicks');
+      expect(kutt.created().length).toBe(count);
+    });
+  }
+
+  test('a link already made in Kutt with the new words is used, not numbered', async () => {
+    const { promoter, alias, link } = await withOldLink();
+    const id = crypto.randomUUID();
+    kutt.links.set(id, { id, address: `warehouse-night-${alias}`, target: link.target, visit_count: 2 });
+    // Same address on another domain: not the one to use.
+    const other = crypto.randomUUID();
+    kutt.links.set(other, { id: other, address: `warehouse-night-${alias}`, target: link.target, visit_count: 0, domain: 'go.test' });
+    expect(sharedLink(await promoter.client.page('/events/1'))).toBe(`https://short.test/warehouse-night-${alias}`);
+    expect(text(await promoter.client.page('/events/1'))).toContain('96 clicks');
+  });
+
+  test("somebody else's link at that address is left alone", async () => {
+    const { promoter, alias } = await withOldLink();
+    const id = crypto.randomUUID();
+    kutt.links.set(id, { id, address: `warehouse-night-${alias}`, target: 'https://elsewhere.test', visit_count: 0 });
+    expect(sharedLink(await promoter.client.page('/events/1'))).toBe(`https://short.test/warehouse-night-${alias}-2`);
+    expect(kutt.links.get(id)!.target).toBe('https://elsewhere.test');
+  });
+
+  test("a page link made in Kutt for the same page can be picked; both addresses work", async () => {
+    const promoter = await newPromoter(server, admin, { codes: 'LUNA' });
+    await promoter.client.page('/page');
+    const alias = (await promoter.client.page('/account')).match(/name="alias" value="([^"]+)"/)![1]!;
+    const first = [...kutt.links.values()].find((l) => l.address === alias)!;
+    const id = crypto.randomUUID();
+    kutt.links.set(id, { id, address: `fixed-${alias}`, target: first.target, visit_count: 0 });
+    expect(location(await admin.post(`/admin/pages/${promoter.id}/short-link`, { address: `fixed-${alias}` }))).toBe('/admin/pages?ok=short_renamed');
+    expect(await promoter.client.page('/page')).toContain(`value="https://short.test/fixed-${alias}"`);
+    expect(kutt.links.get(first.id)!.address).toBe(alias);
   });
 });
 
