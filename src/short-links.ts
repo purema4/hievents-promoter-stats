@@ -6,8 +6,10 @@ import { eventLink, pageLink, slugify } from './links';
  * Short links through Kutt (KUTT_URL and KUTT_API_KEY). Each promoter link (promoter, event, promo
  * code) gets one short link the first time a page shows it; it is saved here and reused. When the
  * long link changes (the link format, the alias or the event title), the short link is pointed at
- * the new address, so links already shared keep working. Kutt also counts the clicks. Without Kutt,
- * or while it does not answer, pages show the long links.
+ * the new address, so links already shared keep working. When the event's first words change (a new
+ * lineup), a short link with the new words is made as well; the earlier one stays in Kutt and its
+ * clicks still count. Kutt also counts the clicks. Without Kutt, or while it does not answer, pages
+ * show the long links.
  */
 db.exec(`
   CREATE TABLE IF NOT EXISTS short_links (
@@ -27,7 +29,22 @@ addColumn('short_links', 'domain', "TEXT NOT NULL DEFAULT ''");
 // An address an admin picked for the link (like "maya"); '' for the one made from the alias.
 addColumn('short_links', 'custom', "TEXT NOT NULL DEFAULT ''");
 
-type Row = { target: string; kutt_id: string; short_url: string; clicks: number | null; domain: string; custom: string };
+// The event words the address was made from, like "outkzt-ottawa"; '' for pages and links made before this column.
+addColumn('short_links', 'words', "TEXT NOT NULL DEFAULT ''");
+// Links replaced by one with a better address. They still work and may be all over social media: their clicks count too.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS short_links_earlier (
+    kutt_id   TEXT PRIMARY KEY,
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    event_id  INTEGER NOT NULL,
+    code      TEXT NOT NULL,
+    domain    TEXT NOT NULL,
+    clicks    INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS short_links_earlier_link ON short_links_earlier (user_id, event_id, code);
+`);
+
+type Row = { target: string; kutt_id: string; short_url: string; clicks: number | null; domain: string; custom: string; words: string };
 type EventRef = { id: number; title: string };
 
 const REQUEST_TIMEOUT = 5000;
@@ -171,15 +188,20 @@ function parseLink(value: unknown): KuttLink {
   return link;
 }
 
-/** A readable short address, like "halloween-blood-rave-djmax": the event's first words and the alias. */
-export function shortAddress(eventTitle: string, alias: string, attempt = 1): string {
+/** The event's first words, as used in a short address: "halloween-blood-rave". */
+function eventWords(eventTitle: string): string {
   const slug = slugify(eventTitle);
   let event = '';
   for (const word of slug.split('-').filter(Boolean)) {
     if ((event ? event.length + 1 : 0) + word.length > 24) break;
     event = event ? `${event}-${word}` : word;
   }
-  event ||= slug.slice(0, 24).replace(/-+$/, '') || 'event';
+  return event || slug.slice(0, 24).replace(/-+$/, '') || 'event';
+}
+
+/** A readable short address, like "halloween-blood-rave-djmax": the event's first words and the alias. */
+export function shortAddress(eventTitle: string, alias: string, attempt = 1): string {
+  const event = eventWords(eventTitle);
   // Kutt allows letters, digits, "-" and "_", 64 at most.
   const who = alias.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 30);
   const base = who ? `${event}-${who}` : event;
@@ -188,12 +210,51 @@ export function shortAddress(eventTitle: string, alias: string, attempt = 1): st
 
 function find(userId: number, eventId: number, code: string): Row | null {
   return db
-    .query<Row, [number, number, string]>('SELECT target, kutt_id, short_url, clicks, domain, custom FROM short_links WHERE user_id = ? AND event_id = ? AND code = ?')
+    .query<Row, [number, number, string]>('SELECT target, kutt_id, short_url, clicks, domain, custom, words FROM short_links WHERE user_id = ? AND event_id = ? AND code = ?')
     .get(userId, eventId, code);
 }
 
 /** True when a saved short link leads to the current long link, on the current domain. */
 const upToDate = (row: Row | null, target: string) => !!row && row.target === target && row.domain === shortDomain();
+
+/** The address part of a short link: "maya" for https://go.test/maya. */
+function addressOf(shortUrl: string): string {
+  return new URL(shortUrl).pathname.split('/').pop() ?? '';
+}
+
+/** True when a short link's address still has the event's current first words. */
+function wordsMatch(row: Row, words: string): boolean {
+  if (row.words) return row.words === words;
+  const address = addressOf(row.short_url);
+  return address === words || address.startsWith(`${words}-`);
+}
+
+/** Moves a link to the earlier ones, so its clicks keep counting. */
+function keepEarlier(userId: number, eventId: number, code: string, row: Row) {
+  db.query('INSERT OR REPLACE INTO short_links_earlier (kutt_id, user_id, event_id, code, domain, clicks) VALUES (?, ?, ?, ?, ?, ?)').run(
+    row.kutt_id, userId, eventId, code, row.domain, row.clicks,
+  );
+}
+
+const isEarlier = (kuttId: string, userId: number, eventId: number, code: string) =>
+  !!db.query('SELECT 1 FROM short_links_earlier WHERE kutt_id = ? AND user_id = ? AND event_id = ? AND code = ?').get(kuttId, userId, eventId, code);
+
+/** A link's clicks plus those of the links it replaced on the same domain. */
+function allClicks(userId: number, eventId: number, code: string, row: Row): number | null {
+  const earlier = db
+    .query<{ n: number | null }, [number, number, string, string]>('SELECT sum(clicks) AS n FROM short_links_earlier WHERE user_id = ? AND event_id = ? AND code = ? AND domain = ?')
+    .get(userId, eventId, code, row.domain)?.n;
+  return earlier == null ? row.clicks : (row.clicks ?? 0) + earlier;
+}
+
+/** Replaces the saved link with another one, keeping the first as an earlier link. */
+function replaceLink(userId: number, eventId: number, code: string, row: Row, target: string, domain: string, link: KuttLink) {
+  db.transaction(() => {
+    if (row.kutt_id !== link.id) keepEarlier(userId, eventId, code, row);
+    db.query('DELETE FROM short_links_earlier WHERE kutt_id = ?').run(link.id);
+    save(userId, eventId, code, target, domain, link, false);
+  })();
+}
 
 function save(userId: number, eventId: number, code: string, target: string, domain: string, link: KuttLink, keepClicks = true) {
   db.query(
@@ -205,7 +266,7 @@ function save(userId: number, eventId: number, code: string, target: string, dom
 }
 
 /** One short link to keep: which row it is, where it leads, and the readable address to ask Kutt for. */
-type Spec = { eventId: number; code: string; target: string; address: (attempt: number) => string; description: string };
+type Spec = { eventId: number; code: string; target: string; address: (attempt: number) => string; description: string; words: string };
 
 const PAGE = { eventId: 0, code: '' };
 
@@ -216,6 +277,7 @@ function eventSpec(user: User, event: EventRef, code: string, target: string): S
     target,
     address: (attempt) => shortAddress(event.title, user.alias ?? '', attempt),
     description: `${user.alias ?? ''} · ${event.title} · ${code}`.slice(0, 200),
+    words: eventWords(event.title),
   };
 }
 
@@ -227,6 +289,7 @@ function pageSpec(user: User, target: string): Spec {
     target,
     address: (attempt) => (custom ? (attempt === 1 ? custom : `${custom}-${attempt}`) : pageAddress(user.alias ?? '', attempt)),
     description: `${user.alias ?? ''} · page`,
+    words: '',
   };
 }
 
@@ -267,6 +330,15 @@ export async function renamePageLink(user: User, address: string): Promise<Renam
           return 'ok';
         }
         const result = refused(err);
+        if (result === 'taken') {
+          // Taken by this same promoter's page, on a link made in Kutt: that one is used, and both keep working.
+          const own = await ownLink(address, domain, (link) => link.target === target);
+          if (own) {
+            replaceLink(user.id, PAGE.eventId, PAGE.code, row, target, domain, own);
+            remember();
+            return 'ok';
+          }
+        }
         if (result) return result;
         // Deleted in Kutt: made again below.
       }
@@ -287,11 +359,83 @@ export function pageAddress(alias: string, attempt = 1): string {
   return attempt > 1 ? `${who}-${attempt}` : who;
 }
 
+/** The links of this Kutt account, 50 at a time. */
+async function* accountLinks(): AsyncGenerator<Record<string, unknown>[]> {
+  for (let skip = 0, page = 0; page < 100; skip += 50, page++) {
+    const body = (await kutt('GET', `/links?limit=50&skip=${skip}`)) as { total?: unknown; data?: unknown } | null;
+    const links = (Array.isArray(body?.data) ? body.data : []) as Record<string, unknown>[];
+    yield links;
+    if (links.length < 50 || typeof body?.total !== 'number' || skip + 50 >= body.total) return;
+  }
+}
+
+/** The link this account already has at an address, when `usable` accepts it. */
+async function ownLink(address: string, domain: string, usable: (link: { id: string; target: string }) => boolean): Promise<KuttLink | null> {
+  for await (const links of accountLinks()) {
+    for (const item of links) {
+      const link = readLink(item);
+      if (!link || typeof item.target !== 'string' || addressOf(link.link) !== address) continue;
+      if (domain ? new URL(link.link).hostname !== domain : !!item.domain) continue;
+      return usable({ id: link.id, target: item.target }) ? link : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * The event's first words changed: a link with the new words takes over. The current one is pointed
+ * at the new long link first, so whatever happens next there is a working link to show, and it
+ * stays in Kutt for everyone who already has it.
+ */
+async function rename(user: User, spec: Spec) {
+  const { eventId, code, target } = spec;
+  const domain = shortDomain();
+  const row = find(user.id, eventId, code)!;
+  const done = () =>
+    db.query('UPDATE short_links SET words = ? WHERE user_id = ? AND event_id = ? AND code = ?').run(spec.words, user.id, eventId, code);
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    const address = spec.address(attempt);
+    let link: KuttLink | null;
+    try {
+      // No "reuse" here: it would hand back the link with the old words.
+      link = parseLink(await kutt('POST', '/links', { target, customurl: address, description: spec.description, ...(domain ? { domain } : {}) }));
+    } catch (err) {
+      if (!(err instanceof KuttError && err.perLink)) throw err;
+      if (!/already in use/i.test(err.message)) break;
+      // Already made in Kutt for this promoter, or one of their earlier links (the title changed back).
+      link = await ownLink(address, domain, (own) => own.target === target || isEarlier(own.id, user.id, eventId, code));
+      if (!link) continue;
+      if (isEarlier(link.id, user.id, eventId, code)) {
+        try {
+          link = parseLink(await kutt('PATCH', `/links/${link.id}`, { target }));
+        } catch (patchErr) {
+          if (!(patchErr instanceof KuttError && /should at least update/i.test(patchErr.message))) throw patchErr;
+        }
+      }
+    }
+    replaceLink(user.id, eventId, code, row, target, domain, link);
+    done();
+    return;
+  }
+  // No address with the new words can be had: the current link stays.
+  done();
+}
+
 async function sync(user: User, spec: Spec) {
+  await syncTarget(user, spec);
+  const row = find(user.id, spec.eventId, spec.code);
+  if (spec.words && row && !wordsMatch(row, spec.words)) await rename(user, spec);
+}
+
+async function syncTarget(user: User, spec: Spec) {
   const { eventId, code, target } = spec;
   const domain = shortDomain();
   const row = find(user.id, eventId, code);
   if (upToDate(row, target)) return;
+  const made = (link: KuttLink) => {
+    save(user.id, eventId, code, target, domain, link, false);
+    db.query('UPDATE short_links SET words = ? WHERE user_id = ? AND event_id = ? AND code = ?').run(spec.words, user.id, eventId, code);
+  };
   // A link on another domain cannot be moved (Kutt does not change a link's domain): a new one is made.
   if (row && row.domain === domain) {
     try {
@@ -312,7 +456,7 @@ async function sync(user: User, spec: Spec) {
     kutt('POST', '/links', { target, reuse: true, description: spec.description, ...(domain ? { domain } : {}), ...(customurl ? { customurl } : {}) });
   for (let attempt = 1; attempt <= 5; attempt++) {
     try {
-      save(user.id, eventId, code, target, domain, parseLink(await create(spec.address(attempt))), false);
+      made(parseLink(await create(spec.address(attempt))));
       return;
     } catch (err) {
       if (!(err instanceof KuttError && err.perLink)) throw err;
@@ -324,7 +468,7 @@ async function sync(user: User, spec: Spec) {
       if (!/already in use/i.test(err.message)) break; // the address itself was refused: Kutt picks one
     }
   }
-  save(user.id, eventId, code, target, domain, parseLink(await create()), false);
+  made(parseLink(await create()));
 }
 
 const running = new Map<string, Promise<void>>();
@@ -358,16 +502,16 @@ function refreshClicks(): Promise<void> {
   clicksAt = Date.now();
   clicksRun = (async () => {
     const update = db.query('UPDATE short_links SET clicks = ? WHERE kutt_id = ?');
-    for (let skip = 0, page = 0; page < 100; skip += 50, page++) {
-      const body = (await kutt('GET', `/links?limit=50&skip=${skip}`)) as { total?: unknown; data?: unknown } | null;
-      const links = Array.isArray(body?.data) ? body.data : [];
+    const updateEarlier = db.query('UPDATE short_links_earlier SET clicks = ? WHERE kutt_id = ?');
+    for await (const links of accountLinks()) {
       db.transaction(() => {
-        for (const item of links as Record<string, unknown>[]) {
+        for (const item of links) {
           const clicks = clickCount(item?.visit_count);
-          if (typeof item?.id === 'string' && clicks !== null) update.run(clicks, item.id);
+          if (typeof item?.id !== 'string' || clicks === null) continue;
+          update.run(clicks, item.id);
+          updateEarlier.run(clicks, item.id);
         }
       })();
-      if (links.length < 50 || typeof body?.total !== 'number' || skip + 50 >= body.total) break;
     }
   })()
     .catch((err: unknown) => {
@@ -389,7 +533,9 @@ export async function prepareShortLinks(user: User, links: { event: EventRef; co
   const jobs: Promise<void>[] = [];
   for (const { event, code } of links) {
     const target = eventLink(event, code, user.alias);
-    if (target && !upToDate(find(user.id, event.id, code), target)) jobs.push(ensure(user, eventSpec(user, event, code, target)));
+    if (!target) continue;
+    const row = find(user.id, event.id, code);
+    if (!row || !upToDate(row, target) || !wordsMatch(row, eventWords(event.title))) jobs.push(ensure(user, eventSpec(user, event, code, target)));
   }
   if (options.page) {
     const target = pageLink(user);
@@ -412,7 +558,7 @@ export function pageClicks(user: User): number | null {
   const long = pageLink(user);
   if (!long || !kuttEnabled()) return null;
   const row = find(user.id, PAGE.eventId, PAGE.code);
-  return row && upToDate(row, long) ? row.clicks : null;
+  return row && upToDate(row, long) ? allClicks(user.id, PAGE.eventId, PAGE.code, row) : null;
 }
 
 /** The link a promoter shares: the short link when there is an up-to-date one, otherwise the long link. */
@@ -427,7 +573,7 @@ export function shareLink(user: User, event: EventRef, code: string): string | n
 export function linkClicks(user: User, event: EventRef, code: string): number | null {
   if (!kuttEnabled()) return null;
   const row = find(user.id, event.id, code);
-  return row && upToDate(row, eventLink(event, code, user.alias) ?? '') ? row.clicks : null;
+  return row && upToDate(row, eventLink(event, code, user.alias) ?? '') ? allClicks(user.id, event.id, code, row) : null;
 }
 
 export function shortLinkStatus(): { enabled: boolean; host: string; domain: string; count: number; lastError: { at: Date; message: string } | null } {
