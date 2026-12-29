@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
-    "hono": "^4.13.16",
+    "hono": "^4.13.28",
     "leaflet": "1.9.4",
     "leaflet.heat": "1.0.0",
     "nodemailer": "^10.3.1",
